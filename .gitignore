@@ -1,0 +1,28 @@
+.noop
+.pgadmin
+.pgdata
+.pgsocket
+
+# Laravel
+/vendor
+/node_modules
+/public/storage
+/storage/*.key
+/storage/*.log
+/storage/*.sqlite
+/storage/app/public
+/storage/framework/cache/data
+/storage/framework/sessions
+/storage/framework/views
+/storage/logs
+app2
+app3
+test-laravel
+README-LARAVEL.md
+
+# NIX
+shell.nix
+info.txt
+
+# Other
+audit.md
