@@ -23,6 +23,11 @@ README-LARAVEL.md
 # NIX
 shell.nix
 info.txt
+.composer/
+
+# Laravel workspace
+app/vendor/
+app/node_modules/
 
 # Other
 audit.md
