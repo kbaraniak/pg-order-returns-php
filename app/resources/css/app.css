@@ -1,0 +1,32 @@
+@import url('https://fonts.googleapis.com/css2?family=Exo+2:wght@500;600;700;800;900&family=Lexend:wght@400;500;600;700;800&display=swap');
+@import 'tailwindcss';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@source '../**/*.{blade.php,js,vue}';
+@source '../../app/**/*.php';
+
+@theme {
+    --font-sans: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+        'Segoe UI Symbol', 'Noto Color Emoji';
+}   
+
+.orders-panel {
+    --font-orders-body: 'Lexend', var(--font-sans);
+    --font-orders-heading: 'Exo 2', var(--font-sans);
+}
+
+.orders-panel h1,
+.orders-panel h2,
+.orders-panel h3,
+.orders-panel h4,
+.orders-panel h5,
+.orders-panel h6,
+.orders-panel .font-black,
+.orders-panel .font-bold {
+    font-family: var(--font-orders-heading);
+}
+
+.orders-panel .font-semibold {
+    font-family: var(--font-orders-body);
+}
