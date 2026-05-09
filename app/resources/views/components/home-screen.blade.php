@@ -55,13 +55,13 @@
                         <p class="mt-3 text-sm leading-6 text-slate-700">Zarządzanie wystawionymi fakturami: druk i usuwanie.</p>
                     </a>
 
-                    <div class="rounded-3xl bg-slate-50 p-5 shadow-lg ring-1 ring-slate-200">
+                    <a href="{{ route('admin.users') }}" class="group rounded-3xl bg-rose-50 p-5 shadow-lg ring-1 ring-rose-200 transition hover:-translate-y-0.5 hover:shadow-2xl">
                         <div class="flex items-center justify-between gap-4">
                             <h3 class="text-xl font-bold text-slate-950">Panel admina</h3>
-                            <span class="rounded-full bg-sky-200 px-3 py-1 text-xs font-black uppercase tracking-[0.2em] text-sky-900">Soon</span>
+                            <span class="rounded-full bg-rose-200 px-3 py-1 text-xs font-black uppercase tracking-[0.2em] text-rose-900">Open</span>
                         </div>
-                        <p class="mt-3 text-sm leading-6 text-slate-600">Słowniki, VAT, produkty i logistyka w osobnym panelu.</p>
-                    </div>
+                        <p class="mt-3 text-sm leading-6 text-slate-700">Użytkownicy, arbitraż, raporty i ustawienia systemowe.</p>
+                    </a>
                 </div>
             </section>
 

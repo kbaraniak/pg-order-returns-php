@@ -1,8 +1,10 @@
 <?php
 
 use App\Livewire\OrderPanel;
+use App\Livewire\AdminPanel;
 use App\Livewire\InvoicesPanel;
 use App\Livewire\SellerPanel;
+use App\Services\AdminDisputeService;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -14,6 +16,45 @@ Route::get('/', function () {
 Route::get('/orders', OrderPanel::class)->name('orders');
 Route::get('/seller', SellerPanel::class)->name('seller');
 Route::get('/invoices', InvoicesPanel::class)->name('invoices');
+Route::get('/admin', AdminPanel::class)->defaults('section', 'users')->name('admin');
+Route::get('/admin/users', AdminPanel::class)->defaults('section', 'users')->name('admin.users');
+Route::get('/admin/orders', AdminPanel::class)->defaults('section', 'orders')->name('admin.orders');
+Route::get('/admin/complaints', AdminPanel::class)->defaults('section', 'complaints')->name('admin.complaints');
+Route::get('/admin/reports', AdminPanel::class)->defaults('section', 'reports')->name('admin.reports');
+Route::get('/admin/settings', AdminPanel::class)->defaults('section', 'settings')->name('admin.settings');
+
+Route::patch('/admin/complaints/{id}/resolve', function (string $id) {
+    $decision = request()->string('decision')->toString();
+    $note = request()->string('note')->toString();
+
+    $ok = AdminDisputeService::resolveCase(
+        caseId: $id,
+        decision: $decision,
+        adminId: 'mvp-admin',
+        note: $note !== '' ? $note : null
+    );
+
+    if (! $ok) {
+        return response()->json(['ok' => false, 'message' => 'Nie udało się rozstrzygnąć sprawy.'], 422);
+    }
+
+    return response()->json(['ok' => true]);
+})->name('admin.complaints.resolve');
+
+Route::get('/admin/reports/sales.pdf', function () {
+    $data = (new \App\Livewire\AdminPanel())->salesReportRows();
+    return Barryvdh\DomPDF\Facade\Pdf::loadView('reports.sales', ['report' => $data])->download('sales-report.pdf');
+})->name('admin.reports.sales.pdf');
+
+Route::get('/admin/reports/refunds.pdf', function () {
+    $data = (new \App\Livewire\AdminPanel())->refundReportRows();
+    return Barryvdh\DomPDF\Facade\Pdf::loadView('reports.refunds', ['report' => $data])->download('refunds-report.pdf');
+})->name('admin.reports.refunds.pdf');
+
+Route::get('/admin/reports/orders.pdf', function () {
+    $data = (new \App\Livewire\AdminPanel())->orderRows();
+    return Barryvdh\DomPDF\Facade\Pdf::loadView('reports.orders', ['orders' => $data])->download('orders-report.pdf');
+})->name('admin.reports.orders.pdf');
 
 Route::get('/invoices/{invoice}/pdf', function (string $invoiceId) {
     $invoice = DB::table('faktury')->where('id', $invoiceId)->first();

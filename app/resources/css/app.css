@@ -30,3 +30,20 @@
 .orders-panel .font-semibold {
     font-family: var(--font-orders-body);
 }
+
+.admin-panel {
+    --font-admin-body: 'Lexend', var(--font-sans);
+    --font-admin-heading: 'Exo 2', var(--font-sans);
+}
+
+.admin-panel h1,
+.admin-panel h2,
+.admin-panel h3,
+.admin-panel .font-black,
+.admin-panel .font-bold {
+    font-family: var(--font-admin-heading);
+}
+
+.admin-panel .font-semibold {
+    font-family: var(--font-admin-body);
+}
