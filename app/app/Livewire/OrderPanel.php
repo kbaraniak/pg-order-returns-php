@@ -96,19 +96,30 @@ class OrderPanel extends Component
     {
         $this->showInvoiceModal = false;
 
-        $selectedOrder = $this->getSelectedOrder();
-
-        if ($selectedOrder === null) {
+        if ($this->selectedOrderId === null) {
             $this->actionNotice = 'Nie mozna wygenerowac faktury bez wybranego zamowienia.';
 
             return;
         }
 
-        $safeOrderNumber = trim((string) preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) $selectedOrder['numer_zamowienia']), '-_.');
-        $filename = sprintf('%s-faktura.pdf', $safeOrderNumber !== '' ? $safeOrderNumber : 'faktura');
+        $invoice = $this->ensureInvoiceRecordForOrder($this->selectedOrderId);
+        $order = $this->buildOrderDataForInvoice($this->selectedOrderId);
+
+        if ($order === null) {
+            $this->actionNotice = 'Nie znaleziono zamówienia.';
+
+            return;
+        }
+
+        if ($invoice && empty($order['invoice_number'])) {
+            $order['invoice_number'] = $invoice->nr_faktury;
+        }
+
+        $safeInvoiceNumber = trim((string) preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) ($order['invoice_number'] ?? $order['numer_zamowienia'])), '-_.');
+        $filename = sprintf('%s-faktura.pdf', $safeInvoiceNumber !== '' ? $safeInvoiceNumber : 'faktura');
 
         return Pdf::loadView('invoices.order-invoice', [
-            'order' => $selectedOrder,
+            'order' => $order,
             'issuedAt' => now(),
         ])->download($filename);
     }
@@ -430,6 +441,213 @@ class OrderPanel extends Component
             ];
         }
 
-        return $orders;
+        return $this->utf8CleanRecursive($orders);
+    }
+
+    private function utf8CleanRecursive(array|object $data): array
+    {
+        // normalize to array
+        $arr = is_array($data) ? $data : (array) $data;
+
+        $clean = [];
+
+        foreach ($arr as $k => $v) {
+            if (is_array($v) || is_object($v)) {
+                $clean[$k] = $this->utf8CleanRecursive($v);
+                continue;
+            }
+
+            if (is_string($v)) {
+                // strip invalid UTF-8 bytes (keeps valid characters)
+                $clean[$k] = @iconv('UTF-8', 'UTF-8//IGNORE', $v);
+                continue;
+            }
+
+            $clean[$k] = $v;
+        }
+
+        return $clean;
+    }
+
+    public function buildOrderDataForInvoice(string $orderId): ?array
+    {
+        $order = DB::table('zamowienia as z')
+            ->select(
+                'z.id',
+                'z.numer_zamowienia',
+                'z.data_zamowienia',
+                'z.uwagi',
+                'k.imie as k_imie',
+                'k.nazwisko as k_nazwisko',
+                'kd.email as k_email',
+                'kt.kod_kraju as k_kod_kraju',
+                'kt.numer as k_telefon',
+                's.imie as s_imie',
+                's.nazwisko as s_nazwisko',
+                'sd.email as s_email',
+                'st.kod_kraju as s_kod_kraju',
+                'st.numer as s_telefon'
+            )
+            ->leftJoin('klienci as k', 'z.klient_id', '=', 'k.id')
+            ->leftJoin('dane_kontaktowe as kd', 'k.dane_kontaktowe_id', '=', 'kd.id')
+            ->leftJoin('telefony as kt', 'kd.telefon_id', '=', 'kt.id')
+            ->leftJoin('sprzedawcy as s', 'z.sprzedawca_id', '=', 's.id')
+            ->leftJoin('dane_kontaktowe as sd', 's.dane_kontaktowe_id', '=', 'sd.id')
+            ->leftJoin('telefony as st', 'sd.telefon_id', '=', 'st.id')
+            ->where('z.id', $orderId)
+            ->first();
+
+        if (! $order) {
+            return null;
+        }
+
+        $klientName = trim(($order->k_imie ?? '') . ' ' . ($order->k_nazwisko ?? '')) ?: 'Klient';
+        $sprzedawcaName = trim(($order->s_imie ?? '') . ' ' . ($order->s_nazwisko ?? '')) ?: 'Sprzedawca';
+
+        $statusRow = DB::table('statusy_zamowienia')
+            ->where('zamowienie_id', $orderId)
+            ->orderBy('data_zmiany', 'desc')
+            ->first();
+
+        $platnosc = DB::table('platnosci')
+            ->where('zamowienie_id', $orderId)
+            ->orderBy('data', 'desc')
+            ->first();
+
+        $wysylka = DB::table('wysylki as w')
+            ->select('w.status', 'w.numer_sledzenia', 'w.data_nadania', 'd.firma as dostawa_firma')
+            ->leftJoin('dostawy as d', 'w.dostawa_id', '=', 'd.id')
+            ->where('w.zamowienie_id', $orderId)
+            ->orderBy('w.data_nadania', 'desc')
+            ->first();
+
+        $invoice = DB::table('faktury')
+            ->where('zamowienie_id', $orderId)
+            ->first();
+
+        $positionsRows = DB::table('pozycje_zamowienia as p')
+            ->select('p.ilosc', 'p.cena_jednostkowa', 'p.rabat', 'p.vat_id', 'p.cena_brutto', 'v.wartosc as vat_percent', 'w.nazwa as wariant_nazwa')
+            ->leftJoin('warianty_produktu as w', 'p.wariant_id', '=', 'w.id')
+            ->leftJoin('vat as v', 'p.vat_id', '=', 'v.id')
+            ->where('p.zamowienie_id', $orderId)
+            ->get();
+
+        $positions = [];
+        $netto = 0.0;
+        $brutto = 0.0;
+        foreach ($positionsRows as $pos) {
+            $positionNetto = floatval($pos->cena_jednostkowa ?? 0) * intval($pos->ilosc);
+            $positionBrutto = floatval($pos->cena_brutto ?? 0) * intval($pos->ilosc);
+
+            $positions[] = [
+                'nazwa' => $pos->wariant_nazwa ?? 'produkt',
+                'ilosc' => $pos->ilosc,
+                'cena_jednostkowa' => floatval($pos->cena_jednostkowa ?? 0),
+                'cena_netto' => floatval($pos->cena_jednostkowa ?? 0),
+                'rabat' => floatval($pos->rabat ?? 0),
+                'vat' => $pos->vat_id ?? null,
+                'vat_percent' => $pos->vat_percent ?? null,
+                'cena_brutto' => floatval($pos->cena_brutto ?? 0),
+            ];
+            $netto += $positionNetto;
+            $brutto += $positionBrutto;
+        }
+
+        $storedNetto = isset($invoice->cena_netto) ? floatval($invoice->cena_netto) : round($netto, 2);
+        $storedBrutto = isset($invoice->cena_brutto) ? floatval($invoice->cena_brutto) : round($brutto, 2);
+
+        return [
+            'id' => $orderId,
+            'numer_zamowienia' => $order->numer_zamowienia,
+            'invoice_number' => $invoice->nr_faktury ?? null,
+            'data_zamowienia' => $order->data_zamowienia,
+            'uwagi' => $order->uwagi,
+            'status' => $statusRow->status ?? 'nowe',
+            'klient' => [
+                'pelna_nazwa' => $klientName,
+                'email' => $order->k_email ?? null,
+                'telefon' => trim(($order->k_kod_kraju ?? '') . ' ' . ($order->k_telefon ?? '')) ?: null,
+            ],
+            'sprzedawca' => [
+                'pelna_nazwa' => $sprzedawcaName,
+                'email' => $order->s_email ?? null,
+                'telefon' => trim(($order->s_kod_kraju ?? '') . ' ' . ($order->s_telefon ?? '')) ?: null,
+            ],
+            'platnosc' => [
+                'metoda' => $platnosc->metoda ?? 'przelew',
+                'status' => $platnosc->status ?? 'oczekuje',
+            ],
+            'wysylka' => [
+                'firma' => $wysylka->dostawa_firma ?? '-',
+                'status' => $wysylka->status ?? 'przygotowanie',
+            ],
+            'pozycje' => $positions,
+            'wartosci' => [
+                'netto' => round($storedNetto, 2),
+                'vat' => round(max($storedBrutto - $storedNetto, 0), 2),
+                'brutto' => round($storedBrutto, 2),
+            ],
+        ];
+    }
+
+    protected function ensureInvoiceRecordForOrder(string $orderId): ?object
+    {
+        $existing = DB::table('faktury')
+            ->where('zamowienie_id', $orderId)
+            ->first();
+
+        if ($existing) {
+            return $existing;
+        }
+
+        $order = DB::table('zamowienia')
+            ->select('id', 'klient_id', 'sprzedawca_id')
+            ->where('id', $orderId)
+            ->first();
+
+        if (! $order) {
+            return null;
+        }
+
+        $positionsRows = DB::table('pozycje_zamowienia')
+            ->select('ilosc', 'cena_jednostkowa', 'cena_brutto')
+            ->where('zamowienie_id', $orderId)
+            ->get();
+
+        $netto = 0.0;
+        $brutto = 0.0;
+
+        foreach ($positionsRows as $position) {
+            $netto += floatval($position->cena_jednostkowa ?? 0) * intval($position->ilosc);
+            $brutto += floatval($position->cena_brutto ?? 0) * intval($position->ilosc);
+        }
+
+        $invoiceId = (string) Str::uuid();
+
+        DB::table('faktury')->insert([
+            'id' => $invoiceId,
+            'nr_faktury' => $this->generateInvoiceNumber(),
+            'zamowienie_id' => $order->id,
+            'klient_id' => $order->klient_id,
+            'sprzedawca_id' => $order->sprzedawca_id,
+            'nip_sprzedawcy' => null,
+            'cena_netto' => round($netto, 2),
+            'cena_brutto' => round($brutto, 2),
+            'data_wystawienia' => now()->toDateString(),
+        ]);
+
+        return DB::table('faktury')
+            ->where('id', $invoiceId)
+            ->first();
+    }
+
+    protected function generateInvoiceNumber(): string
+    {
+        $year = now()->format('Y');
+        $count = DB::table('faktury')
+            ->whereYear('data_wystawienia', now()->year)
+            ->count() + 1;
+
+        return sprintf('FV/%s/%04d', $year, $count);
     }
 }

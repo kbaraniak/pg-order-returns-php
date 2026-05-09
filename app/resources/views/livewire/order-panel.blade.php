@@ -146,9 +146,9 @@
                                 <button type="button" wire:click="stageAction('return')" class="rounded-full border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-900 transition hover:-translate-y-0.5 hover:bg-slate-50">
                                     Zgłoś zwrot
                                 </button>
-                                <button type="button" wire:click="stageAction('invoice')" class="rounded-full border border-sky-200 bg-sky-50 px-5 py-3 text-sm font-semibold text-sky-900 transition hover:-translate-y-0.5 hover:bg-sky-100">
+                                <!-- <button type="button" wire:click="stageAction('invoice')" class="rounded-full border border-sky-200 bg-sky-50 px-5 py-3 text-sm font-semibold text-sky-900 transition hover:-translate-y-0.5 hover:bg-sky-100">
                                     Faktura
-                                </button>
+                                </button> -->
                             </div>
                         </div>
                     </div>

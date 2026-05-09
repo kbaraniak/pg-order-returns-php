@@ -16,6 +16,16 @@ class InvoicesPanel extends Component
     public ?string $invoiceMinAmount = null;
     public ?string $invoiceMaxAmount = null;
 
+    #[\Livewire\Attributes\Computed]
+    public function selectedInvoiceDetail(): ?array
+    {
+        if (! $this->selectedInvoiceId) {
+            return null;
+        }
+
+        return $this->buildInvoiceDetail($this->selectedInvoiceId);
+    }
+
     public function mount(): void
     {
         $this->selectedInvoiceId = DB::table('faktury')->orderBy('data_wystawienia', 'desc')->value('id');
@@ -110,12 +120,15 @@ class InvoicesPanel extends Component
 
         $invoices = $query->orderBy('f.data_wystawienia', 'desc')->get();
         $selectedInvoice = $this->resolveSelectedInvoice($invoices);
-        $selectedInvoiceDetail = $selectedInvoice ? $this->buildInvoiceDetail($selectedInvoice->id) : null;
+
+        if ($selectedInvoice?->id !== $this->selectedInvoiceId) {
+            $this->selectedInvoiceId = $selectedInvoice?->id;
+        }
 
         return view('livewire.invoices-panel', [
             'invoices' => $invoices,
             'selectedInvoice' => $selectedInvoice,
-            'selectedInvoiceDetail' => $selectedInvoiceDetail,
+            'selectedInvoiceDetail' => $this->selectedInvoiceDetail(),
         ])->layout('layouts.app');
     }
 
