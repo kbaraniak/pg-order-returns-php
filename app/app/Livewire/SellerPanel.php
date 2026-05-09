@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Livewire\Component;
 
@@ -61,56 +62,194 @@ class SellerPanel extends Component
 
     public string $tab = 'orders';
 
-    public function mount(): void
+    public bool $showStatusModal = false;
+
+    public ?string $selectedStatusForChange = null;
+
+    public function openStatusModal(): void
     {
-        $this->sellerId = $this->firstSellerId();
-        $this->seller = $this->firstSellerName($this->sellerId) ?? 'Sprzedawca';
-
-        $this->selectedOrderId = $this->firstSellerOrderId();
-        $this->selectedShipmentOrderId = $this->firstSellerOrderId();
-        $this->selectedComplaintId = $this->firstComplaintId();
-        $this->selectedReturnId = $this->firstReturnId();
-
-        $this->complaintOrderId = $this->firstSellerOrderId();
-        $this->returnOrderId = $this->firstSellerOrderId();
-
-        $this->hydrateShipmentEditor($this->resolveSelectedShipment($this->shipmentsCatalog($this->getSellerId())));
+        $this->showStatusModal = true;
+        $this->selectedStatusForChange = null;
     }
 
-    public function openAddModal(): void
+    public function closeStatusModal(): void
     {
-        $this->showAddModal = true;
-        $clients = $this->clientsCatalog();
-        $this->selectedClient = $clients[0]['id'] ?? null;
-        $this->selectedProducts = [];
-        $this->productQuantities = [];
+        $this->showStatusModal = false;
+        $this->selectedStatusForChange = null;
     }
 
-    public function openAddShipmentModal(): void
+    public function confirmStatusChange(): void
     {
-        $this->showAddShipmentModal = true;
-        $this->selectedShipmentOrderId = $this->firstSellerOrderId();
-        $this->hydrateShipmentEditor($this->resolveSelectedShipment($this->shipmentsCatalog($this->getSellerId())));
-    }
+        Log::debug('confirmStatusChange fired', [
+            'selectedOrderId' => $this->selectedOrderId,
+            'selectedStatusForChange' => $this->selectedStatusForChange,
+        ]);
 
-    public function closeAddShipmentModal(): void
-    {
-        $this->showAddShipmentModal = false;
-    }
+        if (! $this->selectedStatusForChange || ! $this->selectedOrderId) {
+            $this->actionNotice = 'Wybierz status.';
+            Log::warning('confirmStatusChange: missing data', [
+                'hasStatus' => !empty($this->selectedStatusForChange),
+                'hasOrderId' => !empty($this->selectedOrderId),
+            ]);
 
-    public function closeAddModal(): void
-    {
-        $this->showAddModal = false;
-    }
-
-    public function setTab(string $tab): void
-    {
-        if (! array_key_exists($tab, $this->tabOptions())) {
             return;
         }
 
-        $this->tab = $tab;
-        $this->actionNotice = null;
+        // Call setOrderStatus to update the DB
+        $this->setOrderStatus($this->selectedOrderId, $this->selectedStatusForChange);
+
+        // Close the modal and refresh data
+        $this->showStatusModal = false;
+        $this->selectedStatusForChange = null;
+
+        // Sync selection to refresh the order details
+        $this->syncSelectionWithFilters();
+    }
+
+    public function tabOptions(): array
+    {
+        return [
+            'orders' => 'Zamówienia',
+            'shipments' => 'Wysyłki',
+            'complaints' => 'Reklamacje',
+            'returns' => 'Zwroty',
+        ];
+    }
+
+    public function saveReturn(): void
+    {
+        $sellerId = $this->getSellerId();
+
+        if (! $sellerId) {
+            $this->actionNotice = 'Nie udało się ustalić sprzedawcy.';
+
+            return;
+        }
+
+        $this->validate([
+            'returnOrderId' => 'required|string|max:255',
+            'returnReason' => 'required|string|max:1000',
+        ]);
+
+        $id = (string) Str::uuid();
+
+        DB::table('zwroty')->insert([
+            'id' => $id,
+            'nr_zamowienia' => $this->returnOrderId,
+            'powod' => trim($this->returnReason),
+            'sprzedawca_id' => $sellerId,
+            'data_reklamacji' => now()->toDateString(),
+        ]);
+
+        $this->selectedReturnId = $id;
+        $this->returnReason = '';
+        $this->actionNotice = 'Zwrot został dodany.';
+    }
+
+    public function setOrderStatus(string $orderId, string $targetStatus): void
+    {
+        Log::debug('setOrderStatus called', [
+            'orderId' => $orderId,
+            'targetStatus' => $targetStatus,
+        ]);
+
+        // normalize common diacritics and variants
+        $normalized = mb_strtolower($targetStatus);
+        $normalized = str_replace(['ł', 'ó', 'ę', 'ą', 'ś', 'ć', 'ż', 'ź', 'ń'], ['l', 'o', 'e', 'a', 's', 'c', 'z', 'z', 'n'], $normalized);
+        $normalized = str_replace([' ', '-'], '_', $normalized);
+
+        Log::debug('setOrderStatus normalized', [
+            'original' => $targetStatus,
+            'normalized' => $normalized,
+        ]);
+
+        // allowed statuses from statusOptions() - exclude 'all'
+        $allowedStatuses = ['nowe', 'oplacone', 'nieoplacone', 'w_realizacji', 'wyslane', 'zakonczone', 'anulowane', 'zwrocone'];
+
+        if (! in_array($normalized, $allowedStatuses, true)) {
+            $this->actionNotice = 'Nieobsługiwany status zamówienia: ' . $targetStatus;
+            Log::warning('setOrderStatus: invalid status', [
+                'normalized' => $normalized,
+                'allowed' => $allowedStatuses,
+            ]);
+
+            return;
+        }
+
+        $orderExists = DB::table('zamowienia')->where('id', $orderId)->exists();
+
+        if (! $orderExists) {
+            $this->actionNotice = 'Nie znaleziono zamówienia.';
+            Log::warning('setOrderStatus: order not found', ['orderId' => $orderId]);
+
+            return;
+        }
+
+        // payment status: nieoplacone = oczekuje, others = opłacona
+        $paymentStatus = $normalized === 'nieoplacone' ? 'oczekuje' : 'oplacona';
+
+        DB::transaction(function () use ($orderId, $normalized, $paymentStatus) {
+            DB::table('statusy_zamowienia')->insert([
+                'id' => (string) Str::uuid(),
+                'zamowienie_id' => $orderId,
+                'status' => $normalized,
+                'data_zmiany' => now(),
+            ]);
+
+            Log::debug('setOrderStatus: status record inserted', [
+                'orderId' => $orderId,
+                'status' => $normalized,
+            ]);
+
+            $latestPaymentId = DB::table('platnosci')
+                ->where('zamowienie_id', $orderId)
+                ->orderBy('data', 'desc')
+                ->value('id');
+
+            if ($latestPaymentId) {
+                DB::table('platnosci')
+                    ->where('id', $latestPaymentId)
+                    ->update([
+                        'status' => $paymentStatus,
+                        'data' => now(),
+                    ]);
+
+                Log::debug('setOrderStatus: payment record updated', [
+                    'paymentId' => $latestPaymentId,
+                    'status' => $paymentStatus,
+                ]);
+
+                return;
+            }
+
+            $kwota = DB::table('pozycje_zamowienia')
+                ->where('zamowienie_id', $orderId)
+                ->selectRaw('COALESCE(SUM(cena_brutto * ilosc), 0) as kwota')
+                ->value('kwota');
+
+            DB::table('platnosci')->insert([
+                'id' => (string) Str::uuid(),
+                'zamowienie_id' => $orderId,
+                'metoda' => 'przelew',
+                'kwota' => floatval($kwota ?? 0),
+                'status' => $paymentStatus,
+                'data' => now(),
+                'numer_transakcji' => null,
+            ]);
+
+            Log::debug('setOrderStatus: new payment record created', [
+                'orderId' => $orderId,
+                'status' => $paymentStatus,
+            ]);
+        });
+
+        $this->selectedOrderId = $orderId;
+        $this->actionNotice = 'Status zamówienia został zaktualizowany.';
+
+        Log::info('setOrderStatus: success', [
+            'orderId' => $orderId,
+            'newStatus' => $normalized,
+        ]);
     }
 
     public function getSellerId(): ?string
@@ -156,13 +295,20 @@ class SellerPanel extends Component
 
     public function statusBadgeClasses(string $status): string
     {
-        return match ($status) {
+        $normalized = mb_strtolower($status);
+        $normalized = str_replace(['ł', 'ó', 'ę', 'ą', 'ś', 'ć', 'ż', 'ź', 'ń'], ['l', 'o', 'e', 'a', 's', 'c', 'z', 'z', 'n'], $normalized);
+
+        return match ($normalized) {
             'nowe' => 'bg-sky-100 text-sky-800 ring-1 ring-sky-200',
-            'opłacone', 'oplacone' => 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-200',
+            'oplacone' => 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-200',
+            'nieoplacone' => 'bg-rose-100 text-rose-800 ring-1 ring-rose-200',
             'w_realizacji' => 'bg-amber-100 text-amber-800 ring-1 ring-amber-200',
-            'wyslane', 'nadana' => 'bg-cyan-100 text-cyan-800 ring-1 ring-cyan-200',
-            'dostarczona' => 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-200',
+            'wyslane' => 'bg-cyan-100 text-cyan-800 ring-1 ring-cyan-200',
+            'zakonczone' => 'bg-slate-100 text-slate-700 ring-1 ring-slate-200',
+            'anulowane' => 'bg-slate-200 text-slate-700 ring-1 ring-slate-300',
             'zwrocone' => 'bg-rose-100 text-rose-800 ring-1 ring-rose-200',
+            'nadana' => 'bg-cyan-100 text-cyan-800 ring-1 ring-cyan-200',
+            'dostarczona' => 'bg-emerald-100 text-emerald-800 ring-1 ring-emerald-200',
             default => 'bg-slate-100 text-slate-700 ring-1 ring-slate-200',
         };
     }
@@ -177,97 +323,7 @@ class SellerPanel extends Component
             'anulowana' => 'Anulowana',
         ];
     }
-
-    public function tabOptions(): array
-    {
-        return [
-            'orders' => 'Zamówienia',
-            'shipments' => 'Wysyłki',
-            'complaints' => 'Reklamacje',
-            'returns' => 'Zwroty',
-        ];
-    }
-
-    public function render()
-    {
-        $orders = $this->filteredOrders();
-        $selectedOrder = $this->resolveSelectedOrder($orders);
-
-        $sellerId = $this->getSellerId();
-        $clients = $this->clientsCatalog();
-        $products = $this->productsCatalog();
-        $carriers = $this->carrierOptions();
-        $shipmentOrders = $this->sellerOrdersCatalog();
-
-        $shipments = $this->filteredShipments($sellerId);
-        $selectedShipment = $this->resolveSelectedShipment($shipments);
-
-        $reklamacje = $this->filteredComplaints($sellerId);
-        $selectedComplaint = $this->resolveSelectedComplaint($reklamacje);
-
-        $zwroty = $this->filteredReturns($sellerId);
-        $selectedReturn = $this->resolveSelectedReturn($zwroty);
-
-        if ($this->tab === 'orders' && $this->selectedOrderId === null) {
-            $this->selectedOrderId = $orders[0]['id'] ?? null;
-        }
-
-        if ($this->tab === 'shipments' && $this->selectedShipmentOrderId === null) {
-            $this->selectedShipmentOrderId = $this->firstSellerOrderId();
-            $this->hydrateShipmentEditor($selectedShipment);
-        }
-
-        if ($this->tab === 'complaints' && $this->selectedComplaintId === null) {
-            $this->selectedComplaintId = $selectedComplaint['id'] ?? null;
-        }
-
-        if ($this->tab === 'returns' && $this->selectedReturnId === null) {
-            $this->selectedReturnId = $selectedReturn['id'] ?? null;
-        }
-
-        return view('livewire.seller-panel', [
-            'orders' => $orders,
-            'selectedOrder' => $selectedOrder,
-            'statusOptions' => $this->statusOptions(),
-            'clients' => $clients,
-            'products' => $products,
-            'shipmentOrders' => $shipmentOrders,
-            'shipments' => $shipments,
-            'selectedShipment' => $selectedShipment,
-            'reklamacje' => $reklamacje,
-            'selectedComplaint' => $selectedComplaint,
-            'zwroty' => $zwroty,
-            'selectedReturn' => $selectedReturn,
-            'carriers' => $carriers,
-            'shipmentStatusOptions' => $this->shipmentStatusOptions(),
-            'tabOptions' => $this->tabOptions(),
-            'tabCounts' => [
-                'orders' => count($orders),
-                'shipments' => count($shipments),
-                'complaints' => count($reklamacje),
-                'returns' => count($zwroty),
-            ],
-            'tab' => $this->tab,
-        ])->layout('layouts.app');
-    }
-
-    public function deleteReklamacja(string $id): void
-    {
-        $sellerId = $this->getSellerId();
-
-        DB::table('reklamacje')->where('id', $id)->delete();
-        $this->actionNotice = 'Reklamacja usunięta.';
-        $this->selectedComplaintId = $this->firstComplaintId($sellerId);
-    }
-
-    public function deleteZwrot(string $id): void
-    {
-        $sellerId = $this->getSellerId();
-
-        DB::table('zwroty')->where('id', $id)->delete();
-        $this->actionNotice = 'Zwrot usunięty.';
-        $this->selectedReturnId = $this->firstReturnId($sellerId);
-    }
+    
 
     public function saveShipment(): void
     {
@@ -345,36 +401,7 @@ class SellerPanel extends Component
         $this->complaintReason = '';
         $this->actionNotice = 'Reklamacja została dodana.';
     }
-
-    public function saveReturn(): void
-    {
-        $sellerId = $this->getSellerId();
-
-        if (! $sellerId) {
-            $this->actionNotice = 'Nie udało się ustalić sprzedawcy.';
-
-            return;
-        }
-
-        $this->validate([
-            'returnOrderId' => 'required|string|max:255',
-            'returnReason' => 'required|string|max:1000',
-        ]);
-
-        $id = (string) Str::uuid();
-
-        DB::table('zwroty')->insert([
-            'id' => $id,
-            'nr_zamowienia' => $this->returnOrderId,
-            'powod' => trim($this->returnReason),
-            'sprzedawca_id' => $sellerId,
-            'data_reklamacji' => now()->toDateString(),
-        ]);
-
-        $this->selectedReturnId = $id;
-        $this->returnReason = '';
-        $this->actionNotice = 'Zwrot został dodany.';
-    }
+    
 
     public function addOrder(): void
     {
@@ -425,7 +452,7 @@ class SellerPanel extends Component
 
         $brutto = $net + $vatTotal;
 
-        DB::transaction(function () use ($positions, $brutto, $sellerId) {
+        DB::transaction(function () use ($positions, $brutto, $net, $sellerId) {
             $orderId = (string) Str::uuid();
             $orderNumber = $this->generateOrderNumber();
 
@@ -453,6 +480,18 @@ class SellerPanel extends Component
                 'status' => 'oczekuje',
                 'data' => now(),
                 'numer_transakcji' => null,
+            ]);
+
+            DB::table('faktury')->insert([
+                'id' => (string) Str::uuid(),
+                'nr_faktury' => $this->generateInvoiceNumber(),
+                'zamowienie_id' => $orderId,
+                'klient_id' => $this->selectedClient,
+                'sprzedawca_id' => $sellerId,
+                'nip_sprzedawcy' => null,
+                'cena_netto' => round($net, 2),
+                'cena_brutto' => round($brutto, 2),
+                'data_wystawienia' => now()->toDateString(),
             ]);
 
             foreach ($positions as $position) {
@@ -554,7 +593,10 @@ class SellerPanel extends Component
                 || str_contains(mb_strtolower($order['numer_zamowienia']), $search)
                 || str_contains(mb_strtolower($order['klient']['pelna_nazwa']), $search);
 
-            $matchesStatus = $this->statusFilter === 'all' || $order['status'] === $this->statusFilter;
+            $normalizedOrderStatus = str_replace('ł', 'l', mb_strtolower((string) $order['status']));
+            $normalizedFilterStatus = str_replace('ł', 'l', mb_strtolower($this->statusFilter));
+
+            $matchesStatus = $this->statusFilter === 'all' || $normalizedOrderStatus === $normalizedFilterStatus;
 
             return $isSeller && $matchesSearch && $matchesStatus;
         });
@@ -864,6 +906,16 @@ class SellerPanel extends Component
         return sprintf('ZAM/%s/%04d', $year, $count);
     }
 
+    protected function generateInvoiceNumber(): string
+    {
+        $year = now()->format('Y');
+        $count = DB::table('faktury')
+            ->whereYear('data_wystawienia', now()->year)
+            ->count() + 1;
+
+        return sprintf('FV/%s/%04d', $year, $count);
+    }
+
     protected function firstSellerOrderId(): ?string
     {
         $orders = $this->sellerOrdersCatalog();
@@ -905,6 +957,7 @@ class SellerPanel extends Component
             'all' => 'Wszystkie statusy',
             'nowe' => 'Nowe',
             'oplacone' => 'Opłacone',
+            'nieoplacone' => 'Nieopłacone',
             'w_realizacji' => 'W realizacji',
             'wyslane' => 'Wysłane',
             'zakonczone' => 'Zakończone',
@@ -1047,5 +1100,52 @@ class SellerPanel extends Component
         }
 
         return $orders;
+    }
+
+    public function render()
+    {
+        $orders = $this->filteredOrders();
+        $shipments = $this->filteredShipments($this->getSellerId());
+        $complaints = $this->filteredComplaints($this->getSellerId());
+        $returns = $this->filteredReturns($this->getSellerId());
+
+        $selectedOrder = $this->resolveSelectedOrder($orders);
+        $selectedShipment = $this->resolveSelectedShipment($shipments);
+        $selectedComplaint = $this->resolveSelectedComplaint($complaints);
+        $selectedReturn = $this->resolveSelectedReturn($returns);
+
+        $clients = $this->clientsCatalog();
+        $products = $this->productsCatalog();
+        $carriers = $this->carrierOptions();
+
+        $tabOptions = $this->tabOptions();
+        $tabCounts = [
+            'orders' => count($orders),
+            'shipments' => count($shipments),
+            'complaints' => count($complaints),
+            'returns' => count($returns),
+        ];
+
+        return view('livewire.seller-panel', [
+            'orders' => $orders,
+            'selectedOrder' => $selectedOrder,
+            'shipments' => $shipments,
+            'selectedShipment' => $selectedShipment,
+            'complaints' => $complaints,
+            'selectedComplaint' => $selectedComplaint,
+            'returns' => $returns,
+            'selectedReturn' => $selectedReturn,
+            'clients' => $clients,
+            'products' => $products,
+            'carriers' => $carriers,
+            'shipmentOrders' => $this->sellerOrdersCatalog(),
+            'shipmentStatusOptions' => $this->shipmentStatusOptions(),
+            'statusOptions' => $this->statusOptions(),
+            'tabOptions' => $tabOptions,
+            'tabCounts' => $tabCounts,
+            'tab' => $this->tab,
+            'showStatusModal' => $this->showStatusModal,
+            'selectedStatusForChange' => $this->selectedStatusForChange,
+        ])->layout('layouts.app');
     }
 }
