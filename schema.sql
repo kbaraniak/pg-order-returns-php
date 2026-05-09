@@ -385,3 +385,62 @@ ALTER TABLE zwroty
 ALTER TABLE pozycje_zamowienia
     ADD CONSTRAINT uq_pozycje_zamowienia_zamowienie_wariant
     UNIQUE (zamowienie_id, wariant_id);
+
+--- Funkcje i wyzwalacze
+
+/**
+ * Oblicz cenę brutto z ceny netto i stawki VAT
+ * Przykład: calculate_gross_price(100, 0.23) = 123.00
+ */
+CREATE OR REPLACE FUNCTION calculate_gross_price(
+    p_cena_netto numeric,
+    p_stawka_vat numeric
+) RETURNS numeric AS $$
+BEGIN
+    IF p_cena_netto < 0 THEN
+        RAISE EXCEPTION 'Cena netto nie może być ujemna';
+    END IF;
+    IF p_stawka_vat < 0 THEN
+        RAISE EXCEPTION 'Stawka VAT nie może być ujemna';
+    END IF;
+    RETURN ROUND(p_cena_netto * (1 + p_stawka_vat), 2);
+END;
+$$ LANGUAGE plpgsql IMMUTABLE STRICT;
+
+/**
+ * Wyzwalacz do automatycznego ustawiania ceny brutto w tabeli pozycje_zamowienia
+ * Cena brutto = (cena_jednostkowa * ilosc - rabat) * (1 + stawka_vat)
+ */
+
+CREATE OR REPLACE FUNCTION trg_set_pozycje_zamowienia_cena_brutto()
+RETURNS trigger AS $$
+DECLARE
+    v_stawka_vat numeric;
+    v_podstawa_netto numeric;
+BEGIN
+    SELECT wartosc / 100.0
+    INTO v_stawka_vat
+    FROM vat
+    WHERE id = NEW.vat_id;
+
+    IF v_stawka_vat IS NULL THEN
+        RAISE EXCEPTION 'Nie znaleziono stawki VAT dla vat_id %', NEW.vat_id;
+    END IF;
+
+    v_podstawa_netto := (NEW.cena_jednostkowa * NEW.ilosc) - NEW.rabat;
+
+    IF v_podstawa_netto < 0 THEN
+        RAISE EXCEPTION 'Kwota netto po rabacie nie może być ujemna';
+    END IF;
+
+    NEW.cena_brutto := calculate_gross_price(v_podstawa_netto, v_stawka_vat);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS before_pozycje_zamowienia_set_cena_brutto ON pozycje_zamowienia;
+CREATE TRIGGER before_pozycje_zamowienia_set_cena_brutto
+BEFORE INSERT OR UPDATE OF cena_jednostkowa, ilosc, rabat, vat_id
+ON pozycje_zamowienia
+FOR EACH ROW
+EXECUTE FUNCTION trg_set_pozycje_zamowienia_cena_brutto();
