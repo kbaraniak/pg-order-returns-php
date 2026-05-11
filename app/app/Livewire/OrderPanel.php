@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Livewire\Component;
@@ -115,13 +116,17 @@ class OrderPanel extends Component
             $order['invoice_number'] = $invoice->nr_faktury;
         }
 
+        Cache::tags(['orders', 'invoices', 'admin'])->flush();
+
         $safeInvoiceNumber = trim((string) preg_replace('/[^A-Za-z0-9._-]+/', '-', (string) ($order['invoice_number'] ?? $order['numer_zamowienia'])), '-_.');
         $filename = sprintf('%s-faktura.pdf', $safeInvoiceNumber !== '' ? $safeInvoiceNumber : 'faktura');
 
-        return Pdf::loadView('invoices.order-invoice', [
-            'order' => $order,
-            'issuedAt' => now(),
-        ])->download($filename);
+        // Dispatch PDF generation to queue (Redis) — job will store file to public disk
+        \App\Jobs\GenerateInvoicePdf::dispatch($order, $filename)->onQueue('invoices');
+
+        $this->actionNotice = 'Zadanie generowania faktury zostało wysłane do kolejki. Plik będzie dostępny w katalogu /storage/invoices.';
+
+        return null;
     }
 
     public function saveComplaint(): void
@@ -154,6 +159,8 @@ class OrderPanel extends Component
             'sprzedawca_id' => $sellerId,
             'data_reklamacji' => now()->toDateString(),
         ]);
+
+        Cache::tags(['orders', 'seller', 'admin'])->flush();
 
         $this->showComplaintModal = false;
         $this->actionNotice = 'Reklamacja została dodana.';
@@ -189,6 +196,8 @@ class OrderPanel extends Component
             'sprzedawca_id' => $sellerId,
             'data_reklamacji' => now()->toDateString(),
         ]);
+
+        Cache::tags(['orders', 'seller', 'admin'])->flush();
 
         $this->showReturnModal = false;
         $this->actionNotice = 'Zwrot został dodany.';

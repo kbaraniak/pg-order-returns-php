@@ -4,6 +4,7 @@ namespace App\Livewire;
 
 use App\Services\AdminDisputeService;
 use App\Services\AuditLogger;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Hash;
@@ -105,6 +106,8 @@ class AdminPanel extends Component
             actorId: 'mvp'
         );
 
+        $this->flushCachedLists();
+
         $this->actionNotice = 'Status użytkownika został zmieniony.';
     }
 
@@ -128,6 +131,8 @@ class AdminPanel extends Component
             actorType: 'admin',
             actorId: 'mvp'
         );
+
+        $this->flushCachedLists();
 
         $this->actionNotice = 'Rola seller została przypisana.';
     }
@@ -158,6 +163,7 @@ class AdminPanel extends Component
         $this->resolutionNote = '';
         $this->actionNotice = 'Sprawa została rozstrzygnięta, a refund wykonany dla decyzji approved.';
         $this->selectedCaseKey = $this->caseRows()[0]['case_key'] ?? null;
+        $this->flushCachedLists();
     }
 
     public function saveDeliveryProvider(): void
@@ -183,6 +189,8 @@ class AdminPanel extends Component
             'piorytet' => (int) $this->newDeliveryPriority,
         ]);
 
+        $this->flushCachedLists();
+
         $this->newDeliveryName = '';
         $this->newDeliveryMaxHeight = '';
         $this->newDeliveryMaxWidth = '';
@@ -205,6 +213,7 @@ class AdminPanel extends Component
             : (in_array($field, ['piorytet'], true) ? (int) $value : trim($value));
 
         DB::table('dostawy')->where('id', $id)->update([$field => $casted]);
+        $this->flushCachedLists();
         $this->actionNotice = 'Dostawca został zaktualizowany.';
     }
 
@@ -221,6 +230,8 @@ class AdminPanel extends Component
             'wartosc' => (float) $this->newVatValue,
         ]);
 
+        $this->flushCachedLists();
+
         $this->newVatCode = '';
         $this->newVatValue = '';
 
@@ -230,6 +241,7 @@ class AdminPanel extends Component
     public function updateVatValue(string $id, string $value): void
     {
         DB::table('vat')->where('id', $id)->update(['wartosc' => (float) $value]);
+        $this->flushCachedLists();
         $this->actionNotice = 'Stawka VAT została zaktualizowana.';
     }
 
@@ -255,6 +267,8 @@ class AdminPanel extends Component
             'updated_at' => now(),
         ]);
 
+        $this->flushCachedLists();
+
         $this->newReasonName = '';
         $this->newReasonCategory = 'general';
 
@@ -275,6 +289,8 @@ class AdminPanel extends Component
             $field => trim($value),
             'updated_at' => now(),
         ]);
+
+        $this->flushCachedLists();
 
         $this->actionNotice = 'Powód reklamacji został zaktualizowany.';
     }
@@ -333,6 +349,7 @@ class AdminPanel extends Component
             $this->sellerAssignRole = 'seller';
             $this->sellerCreateNew = false;
             $this->showAddSellerModal = false;
+            $this->flushCachedLists();
             $this->actionNotice = 'Utworzono nowego użytkownika i przypisano rolę seller.';
             return;
         }
@@ -344,6 +361,8 @@ class AdminPanel extends Component
         }
 
         DB::table('users')->where('id', $this->sellerAssignUserId)->update(['role' => $this->sellerAssignRole]);
+
+        $this->flushCachedLists();
 
         $this->sellerAssignUserId = null;
         $this->sellerAssignRole = 'seller';
@@ -378,6 +397,7 @@ class AdminPanel extends Component
     {
         // Clear seller role on the user record so sellers are represented by users only.
         DB::table('users')->where('id', $id)->update(['role' => null]);
+        $this->flushCachedLists();
         $this->actionNotice = 'Rola seller została usunięta z użytkownika.';
     }
 
@@ -395,6 +415,11 @@ class AdminPanel extends Component
     protected function normalizeSection(string $section): string
     {
         return array_key_exists($section, $this->sections()) ? $section : 'users';
+    }
+
+    protected function flushCachedLists(): void
+    {
+        Cache::tags(['admin', 'orders', 'seller', 'invoices', 'reference'])->flush();
     }
 
     protected function userRows()
@@ -421,85 +446,96 @@ class AdminPanel extends Component
 
     public function orderRows(): array
     {
-        $q = DB::table('zamowienia as z')
-            ->select(
-                'z.id',
-                'z.numer_zamowienia',
-                'z.data_zamowienia',
-                'z.sprzedawca_id',
-                'z.klient_id',
-                'k.imie as k_imie',
-                'k.nazwisko as k_nazwisko',
-                's.imie as s_imie',
-                's.nazwisko as s_nazwisko'
-            )
-            ->leftJoin('klienci as k', 'z.klient_id', '=', 'k.id')
-            ->leftJoin('sprzedawcy as s', 'z.sprzedawca_id', '=', 's.id')
-            ->orderBy('z.data_zamowienia', 'desc');
+        $cacheKey = 'order-rows:' . md5(json_encode([
+            $this->orderSearch,
+            $this->orderStatus,
+            $this->orderSeller,
+            $this->orderCustomer,
+            $this->orderDateFrom,
+            $this->orderDateTo,
+        ], JSON_UNESCAPED_UNICODE));
 
-        if (trim($this->orderSearch) !== '') {
-            $search = '%' . trim($this->orderSearch) . '%';
-            $q->where('z.numer_zamowienia', 'ilike', $search);
-        }
+        return Cache::tags(['admin', 'orders'])->remember($cacheKey, 300, function () {
+            $q = DB::table('zamowienia as z')
+                ->select(
+                    'z.id',
+                    'z.numer_zamowienia',
+                    'z.data_zamowienia',
+                    'z.sprzedawca_id',
+                    'z.klient_id',
+                    'k.imie as k_imie',
+                    'k.nazwisko as k_nazwisko',
+                    's.imie as s_imie',
+                    's.nazwisko as s_nazwisko'
+                )
+                ->leftJoin('klienci as k', 'z.klient_id', '=', 'k.id')
+                ->leftJoin('sprzedawcy as s', 'z.sprzedawca_id', '=', 's.id')
+                ->orderBy('z.data_zamowienia', 'desc');
 
-        if ($this->orderSeller !== 'all') {
-            $q->where('z.sprzedawca_id', $this->orderSeller);
-        }
-
-        if ($this->orderCustomer !== 'all') {
-            $q->where('z.klient_id', $this->orderCustomer);
-        }
-
-        if ($this->orderDateFrom) {
-            $q->whereDate('z.data_zamowienia', '>=', $this->orderDateFrom);
-        }
-
-        if ($this->orderDateTo) {
-            $q->whereDate('z.data_zamowienia', '<=', $this->orderDateTo);
-        }
-
-        $rows = $q->limit(250)->get();
-        $orders = [];
-
-        foreach ($rows as $row) {
-            $latestStatus = DB::table('statusy_zamowienia')
-                ->where('zamowienie_id', $row->id)
-                ->orderBy('data_zmiany', 'desc')
-                ->value('status');
-
-            if ($this->orderStatus !== 'all' && $latestStatus !== $this->orderStatus) {
-                continue;
+            if (trim($this->orderSearch) !== '') {
+                $search = '%' . trim($this->orderSearch) . '%';
+                $q->where('z.numer_zamowienia', 'ilike', $search);
             }
 
-            $payment = DB::table('platnosci')
-                ->where('zamowienie_id', $row->id)
-                ->orderBy('data', 'desc')
-                ->first();
+            if ($this->orderSeller !== 'all') {
+                $q->where('z.sprzedawca_id', $this->orderSeller);
+            }
 
-            $shipment = DB::table('wysylki as w')
-                ->select('w.status', 'w.numer_sledzenia', 'd.firma as firma')
-                ->leftJoin('dostawy as d', 'w.dostawa_id', '=', 'd.id')
-                ->where('w.zamowienie_id', $row->id)
-                ->orderBy('w.data_nadania', 'desc')
-                ->first();
+            if ($this->orderCustomer !== 'all') {
+                $q->where('z.klient_id', $this->orderCustomer);
+            }
 
-            $orders[] = [
-                'id' => $row->id,
-                'numer_zamowienia' => $row->numer_zamowienia,
-                'data_zamowienia' => $row->data_zamowienia,
-                'status' => $latestStatus ?? 'nowe',
-                'customer' => trim(($row->k_imie ?? '') . ' ' . ($row->k_nazwisko ?? '')) ?: 'Klient',
-                'seller' => trim(($row->s_imie ?? '') . ' ' . ($row->s_nazwisko ?? '')) ?: 'Sprzedawca',
-                'payment_status' => $payment->status ?? 'brak',
-                'payment_method' => $payment->metoda ?? '-',
-                'payment_amount' => (float) ($payment->kwota ?? 0),
-                'shipment_status' => $shipment->status ?? 'brak',
-                'shipment_tracking' => $shipment->numer_sledzenia ?? '-',
-                'shipment_carrier' => $shipment->firma ?? '-',
-            ];
-        }
+            if ($this->orderDateFrom) {
+                $q->whereDate('z.data_zamowienia', '>=', $this->orderDateFrom);
+            }
 
-        return $orders;
+            if ($this->orderDateTo) {
+                $q->whereDate('z.data_zamowienia', '<=', $this->orderDateTo);
+            }
+
+            $rows = $q->limit(250)->get();
+            $orders = [];
+
+            foreach ($rows as $row) {
+                $latestStatus = DB::table('statusy_zamowienia')
+                    ->where('zamowienie_id', $row->id)
+                    ->orderBy('data_zmiany', 'desc')
+                    ->value('status');
+
+                if ($this->orderStatus !== 'all' && $latestStatus !== $this->orderStatus) {
+                    continue;
+                }
+
+                $payment = DB::table('platnosci')
+                    ->where('zamowienie_id', $row->id)
+                    ->orderBy('data', 'desc')
+                    ->first();
+
+                $shipment = DB::table('wysylki as w')
+                    ->select('w.status', 'w.numer_sledzenia', 'd.firma as firma')
+                    ->leftJoin('dostawy as d', 'w.dostawa_id', '=', 'd.id')
+                    ->where('w.zamowienie_id', $row->id)
+                    ->orderBy('w.data_nadania', 'desc')
+                    ->first();
+
+                $orders[] = [
+                    'id' => $row->id,
+                    'numer_zamowienia' => $row->numer_zamowienia,
+                    'data_zamowienia' => $row->data_zamowienia,
+                    'status' => $latestStatus ?? 'nowe',
+                    'customer' => trim(($row->k_imie ?? '') . ' ' . ($row->k_nazwisko ?? '')) ?: 'Klient',
+                    'seller' => trim(($row->s_imie ?? '') . ' ' . ($row->s_nazwisko ?? '')) ?: 'Sprzedawca',
+                    'payment_status' => $payment->status ?? 'brak',
+                    'payment_method' => $payment->metoda ?? '-',
+                    'payment_amount' => (float) ($payment->kwota ?? 0),
+                    'shipment_status' => $shipment->status ?? 'brak',
+                    'shipment_tracking' => $shipment->numer_sledzenia ?? '-',
+                    'shipment_carrier' => $shipment->firma ?? '-',
+                ];
+            }
+
+            return $orders;
+        });
     }
 
     protected function selectedOrder(array $orders): ?array
@@ -518,8 +554,8 @@ class AdminPanel extends Component
                     ->where('p.zamowienie_id', $id)
                     ->get();
 
-                $order['history'] = $history;
-                $order['positions'] = $positions;
+                $order['history'] = collect($history)->map(fn ($item) => (array) $item)->all();
+                $order['positions'] = collect($positions)->map(fn ($item) => (array) $item)->all();
 
                 return $order;
             }
@@ -653,72 +689,99 @@ class AdminPanel extends Component
 
     public function salesReportRows(): array
     {
-        $q = DB::table('platnosci as p')
-            ->selectRaw('coalesce(sum(p.kwota), 0) as revenue')
-            ->leftJoin('zamowienia as z', 'p.zamowienie_id', '=', 'z.id')
-            ->where('p.status', 'opłacona');
+        $cacheKey = 'sales-report:' . md5(json_encode([
+            $this->reportDateFrom,
+            $this->reportDateTo,
+            $this->reportSeller,
+        ], JSON_UNESCAPED_UNICODE));
 
-        if ($this->reportSeller !== 'all') {
-            $q->where('z.sprzedawca_id', $this->reportSeller);
-        }
+        return Cache::tags(['admin', 'orders'])->remember($cacheKey, 300, function () {
+            $q = DB::table('platnosci as p')
+                ->selectRaw('coalesce(sum(p.kwota), 0) as revenue')
+                ->leftJoin('zamowienia as z', 'p.zamowienie_id', '=', 'z.id')
+                ->where('p.status', 'opłacona');
 
-        if ($this->reportDateFrom) {
-            $q->whereDate('p.data', '>=', $this->reportDateFrom);
-        }
+            if ($this->reportSeller !== 'all') {
+                $q->where('z.sprzedawca_id', $this->reportSeller);
+            }
 
-        if ($this->reportDateTo) {
-            $q->whereDate('p.data', '<=', $this->reportDateTo);
-        }
+            if ($this->reportDateFrom) {
+                $q->whereDate('p.data', '>=', $this->reportDateFrom);
+            }
 
-        $revenue = (float) ($q->value('revenue') ?? 0);
+            if ($this->reportDateTo) {
+                $q->whereDate('p.data', '<=', $this->reportDateTo);
+            }
 
-        $vatRows = DB::table('pozycje_zamowienia as pz')
-            ->select('v.kategoria', DB::raw('coalesce(sum(pz.cena_brutto * pz.ilosc), 0) as gross'))
-            ->leftJoin('vat as v', 'pz.vat_id', '=', 'v.id')
-            ->leftJoin('zamowienia as z', 'pz.zamowienie_id', '=', 'z.id')
-            ->groupBy('v.kategoria')
-            ->get();
+            $revenue = (float) ($q->value('revenue') ?? 0);
 
-        return [
-            'revenue' => $revenue,
-            'vatBreakdown' => $vatRows,
-        ];
+            $vatRows = DB::table('pozycje_zamowienia as pz')
+                ->select('v.kategoria', DB::raw('coalesce(sum(pz.cena_brutto * pz.ilosc), 0) as gross'))
+                ->leftJoin('vat as v', 'pz.vat_id', '=', 'v.id')
+                ->leftJoin('zamowienia as z', 'pz.zamowienie_id', '=', 'z.id')
+                ->groupBy('v.kategoria')
+                ->get()
+                ->map(fn ($item) => (array) $item)
+                ->all();
+
+            return [
+                'revenue' => $revenue,
+                'vatBreakdown' => $vatRows,
+            ];
+        });
     }
 
     public function refundReportRows()
     {
-        $q = DB::table('platnosci as p')
-            ->selectRaw('coalesce(sum(p.kwota), 0) as total_refunds')
-            ->where('p.status', 'zwrócona');
+        $cacheKey = 'refund-report:' . md5(json_encode([
+            $this->reportDateFrom,
+            $this->reportDateTo,
+        ], JSON_UNESCAPED_UNICODE));
 
-        if ($this->reportDateFrom) {
-            $q->whereDate('p.data', '>=', $this->reportDateFrom);
-        }
+        return Cache::tags(['admin', 'orders'])->remember($cacheKey, 300, function () {
+            $q = DB::table('platnosci as p')
+                ->selectRaw('coalesce(sum(p.kwota), 0) as total_refunds')
+                ->where('p.status', 'zwrócona');
 
-        if ($this->reportDateTo) {
-            $q->whereDate('p.data', '<=', $this->reportDateTo);
-        }
+            if ($this->reportDateFrom) {
+                $q->whereDate('p.data', '>=', $this->reportDateFrom);
+            }
 
-        $totalRefunds = (float) ($q->value('total_refunds') ?? 0);
+            if ($this->reportDateTo) {
+                $q->whereDate('p.data', '<=', $this->reportDateTo);
+            }
 
-        $complaints = Schema::hasTable('reklamacje')
-            ? DB::table('reklamacje')->select('powod', DB::raw('count(*) as count'))->groupBy('powod')->orderByDesc('count')->get()
-            : collect();
+            $totalRefunds = (float) ($q->value('total_refunds') ?? 0);
 
-        return [
-            'totalRefunds' => $totalRefunds,
-            'byReason' => $complaints,
-        ];
+            $complaints = Schema::hasTable('reklamacje')
+                ? DB::table('reklamacje')->select('powod', DB::raw('count(*) as count'))->groupBy('powod')->orderByDesc('count')->get()
+                    ->map(fn ($item) => (array) $item)
+                    ->all()
+                : [];
+
+            return [
+                'totalRefunds' => $totalRefunds,
+                'byReason' => $complaints,
+            ];
+        });
     }
 
     protected function sellerOptions()
     {
-        return DB::table('sprzedawcy')->select('id', DB::raw("trim(imie || ' ' || nazwisko) as name"))->orderBy('nazwisko')->get();
+        // Return fresh stdClass results to avoid unserialize issues from cached objects
+        return DB::table('sprzedawcy')
+            ->select('id', DB::raw("trim(imie || ' ' || nazwisko) as name"))
+            ->orderBy('nazwisko')
+            ->get();
     }
 
     protected function customerOptions()
     {
-        return DB::table('klienci')->select('id', DB::raw("trim(imie || ' ' || nazwisko) as name"))->orderBy('nazwisko')->get();
+        // Return fresh stdClass results to avoid unserialize issues from cached objects
+        return DB::table('klienci')
+            ->select('id', DB::raw("trim(imie || ' ' || nazwisko) as name"))
+            ->orderBy('nazwisko')
+            ->get();
     }
 
     protected function splitCaseKey(string $caseKey): array

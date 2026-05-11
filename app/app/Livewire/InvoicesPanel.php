@@ -3,6 +3,7 @@
 namespace App\Livewire;
 
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Livewire\Component;
 
@@ -65,6 +66,7 @@ class InvoicesPanel extends Component
     public function deleteInvoice(string $invoiceId): void
     {
         DB::table('faktury')->where('id', $invoiceId)->delete();
+        Cache::tags(['invoices', 'orders', 'admin'])->flush();
         $this->actionNotice = 'Faktura usunięta.';
         $this->syncSelectionWithFilters();
     }
@@ -306,137 +308,139 @@ class InvoicesPanel extends Component
 
     protected function ordersCatalog(): array
     {
-        $rows = DB::table('zamowienia as z')
-            ->select(
-                'z.id',
-                'z.klient_id',
-                'z.sprzedawca_id',
-                'z.numer_zamowienia',
-                'z.data_zamowienia',
-                'z.uwagi',
-                'k.imie as k_imie',
-                'k.nazwisko as k_nazwisko',
-                'kd.email as k_email',
-                'kt.kod_kraju as k_kod_kraju',
-                'kt.numer as k_telefon',
-                's.imie as s_imie',
-                's.nazwisko as s_nazwisko',
-                'sd.email as s_email',
-                'st.kod_kraju as s_kod_kraju',
-                'st.numer as s_telefon'
-            )
-            ->leftJoin('klienci as k', 'z.klient_id', '=', 'k.id')
-            ->leftJoin('dane_kontaktowe as kd', 'k.dane_kontaktowe_id', '=', 'kd.id')
-            ->leftJoin('telefony as kt', 'kd.telefon_id', '=', 'kt.id')
-            ->leftJoin('sprzedawcy as s', 'z.sprzedawca_id', '=', 's.id')
-            ->leftJoin('dane_kontaktowe as sd', 's.dane_kontaktowe_id', '=', 'sd.id')
-            ->leftJoin('telefony as st', 'sd.telefon_id', '=', 'st.id')
-            ->orderBy('z.data_zamowienia', 'desc')
-            ->get();
-
-        $orders = [];
-
-        foreach ($rows as $r) {
-            $orderId = $r->id;
-
-            $klientName = trim(($r->k_imie ?? '') . ' ' . ($r->k_nazwisko ?? '')) ?: 'Klient';
-            $sprzedawcaName = trim(($r->s_imie ?? '') . ' ' . ($r->s_nazwisko ?? '')) ?: 'Sprzedawca';
-
-            $statusRow = DB::table('statusy_zamowienia')
-                ->where('zamowienie_id', $orderId)
-                ->orderBy('data_zmiany', 'desc')
-                ->first();
-
-            $status = $statusRow->status ?? 'nowe';
-
-            $platnosc = DB::table('platnosci')
-                ->where('zamowienie_id', $orderId)
-                ->orderBy('data', 'desc')
-                ->first();
-
-            $platnoscArr = [
-                'metoda' => $platnosc->metoda ?? 'przelew',
-                'status' => $platnosc->status ?? 'oczekuje',
-                'kwota' => isset($platnosc->kwota) ? floatval($platnosc->kwota) : 0.0,
-                'numer_transakcji' => $platnosc->numer_transakcji ?? '-',
-            ];
-
-            $wysylka = DB::table('wysylki as w')
-                ->select('w.status', 'w.numer_sledzenia', 'w.data_nadania', 'd.firma as dostawa_firma')
-                ->leftJoin('dostawy as d', 'w.dostawa_id', '=', 'd.id')
-                ->where('w.zamowienie_id', $orderId)
-                ->orderBy('w.data_nadania', 'desc')
-                ->first();
-
-            $positionsRows = DB::table('pozycje_zamowienia as p')
-                ->select('p.ilosc', 'p.cena_jednostkowa', 'p.vat_id', 'p.cena_brutto', 'w.nazwa as wariant_nazwa')
-                ->leftJoin('warianty_produktu as w', 'p.wariant_id', '=', 'w.id')
-                ->where('p.zamowienie_id', $orderId)
+        return Cache::tags(['invoices', 'orders'])->remember('orders-catalog', 3600, function () {
+            $rows = DB::table('zamowienia as z')
+                ->select(
+                    'z.id',
+                    'z.klient_id',
+                    'z.sprzedawca_id',
+                    'z.numer_zamowienia',
+                    'z.data_zamowienia',
+                    'z.uwagi',
+                    'k.imie as k_imie',
+                    'k.nazwisko as k_nazwisko',
+                    'kd.email as k_email',
+                    'kt.kod_kraju as k_kod_kraju',
+                    'kt.numer as k_telefon',
+                    's.imie as s_imie',
+                    's.nazwisko as s_nazwisko',
+                    'sd.email as s_email',
+                    'st.kod_kraju as s_kod_kraju',
+                    'st.numer as s_telefon'
+                )
+                ->leftJoin('klienci as k', 'z.klient_id', '=', 'k.id')
+                ->leftJoin('dane_kontaktowe as kd', 'k.dane_kontaktowe_id', '=', 'kd.id')
+                ->leftJoin('telefony as kt', 'kd.telefon_id', '=', 'kt.id')
+                ->leftJoin('sprzedawcy as s', 'z.sprzedawca_id', '=', 's.id')
+                ->leftJoin('dane_kontaktowe as sd', 's.dane_kontaktowe_id', '=', 'sd.id')
+                ->leftJoin('telefony as st', 'sd.telefon_id', '=', 'st.id')
+                ->orderBy('z.data_zamowienia', 'desc')
                 ->get();
 
-            $positions = [];
-            foreach ($positionsRows as $pos) {
-                $positions[] = [
-                    'nazwa' => $pos->wariant_nazwa ?? 'produkt',
-                    'ilosc' => $pos->ilosc,
-                    'cena_jednostkowa' => floatval($pos->cena_jednostkowa ?? 0),
-                    'vat' => $pos->vat_id ?? null,
-                    'cena_brutto' => floatval($pos->cena_brutto ?? 0),
+            $orders = [];
+
+            foreach ($rows as $r) {
+                $orderId = $r->id;
+
+                $klientName = trim(($r->k_imie ?? '') . ' ' . ($r->k_nazwisko ?? '')) ?: 'Klient';
+                $sprzedawcaName = trim(($r->s_imie ?? '') . ' ' . ($r->s_nazwisko ?? '')) ?: 'Sprzedawca';
+
+                $statusRow = DB::table('statusy_zamowienia')
+                    ->where('zamowienie_id', $orderId)
+                    ->orderBy('data_zmiany', 'desc')
+                    ->first();
+
+                $status = $statusRow->status ?? 'nowe';
+
+                $platnosc = DB::table('platnosci')
+                    ->where('zamowienie_id', $orderId)
+                    ->orderBy('data', 'desc')
+                    ->first();
+
+                $platnoscArr = [
+                    'metoda' => $platnosc->metoda ?? 'przelew',
+                    'status' => $platnosc->status ?? 'oczekuje',
+                    'kwota' => isset($platnosc->kwota) ? floatval($platnosc->kwota) : 0.0,
+                    'numer_transakcji' => $platnosc->numer_transakcji ?? '-',
+                ];
+
+                $wysylka = DB::table('wysylki as w')
+                    ->select('w.status', 'w.numer_sledzenia', 'w.data_nadania', 'd.firma as dostawa_firma')
+                    ->leftJoin('dostawy as d', 'w.dostawa_id', '=', 'd.id')
+                    ->where('w.zamowienie_id', $orderId)
+                    ->orderBy('w.data_nadania', 'desc')
+                    ->first();
+
+                $positionsRows = DB::table('pozycje_zamowienia as p')
+                    ->select('p.ilosc', 'p.cena_jednostkowa', 'p.vat_id', 'p.cena_brutto', 'w.nazwa as wariant_nazwa')
+                    ->leftJoin('warianty_produktu as w', 'p.wariant_id', '=', 'w.id')
+                    ->where('p.zamowienie_id', $orderId)
+                    ->get();
+
+                $positions = [];
+                foreach ($positionsRows as $pos) {
+                    $positions[] = [
+                        'nazwa' => $pos->wariant_nazwa ?? 'produkt',
+                        'ilosc' => $pos->ilosc,
+                        'cena_jednostkowa' => floatval($pos->cena_jednostkowa ?? 0),
+                        'vat' => $pos->vat_id ?? null,
+                        'cena_brutto' => floatval($pos->cena_brutto ?? 0),
+                    ];
+                }
+
+                $historyRows = DB::table('statusy_zamowienia')
+                    ->where('zamowienie_id', $orderId)
+                    ->orderBy('data_zmiany', 'asc')
+                    ->get();
+
+                $history = [];
+                foreach ($historyRows as $h) {
+                    $history[] = ['status' => $h->status, 'data' => $h->data_zmiany];
+                }
+
+                $brutto = 0.0;
+                foreach ($positions as $p) {
+                    $brutto += floatval($p['cena_brutto']) * intval($p['ilosc']);
+                }
+
+                $orders[] = [
+                    'id' => $orderId,
+                    'klient_id' => $r->klient_id,
+                    'sprzedawca_id' => $r->sprzedawca_id,
+                    'numer_zamowienia' => $r->numer_zamowienia,
+                    'data_zamowienia' => $r->data_zamowienia,
+                    'status' => $status,
+                    'uwagi' => $r->uwagi,
+                    'klient' => [
+                        'id' => $r->klient_id,
+                        'pelna_nazwa' => $klientName,
+                        'email' => $r->k_email ?? null,
+                        'telefon' => trim(($r->k_kod_kraju ?? '') . ' ' . ($r->k_telefon ?? '')) ?: null,
+                    ],
+                    'sprzedawca' => [
+                        'id' => $r->sprzedawca_id,
+                        'pelna_nazwa' => $sprzedawcaName,
+                        'email' => $r->s_email ?? null,
+                        'telefon' => trim(($r->s_kod_kraju ?? '') . ' ' . ($r->s_telefon ?? '')) ?: null,
+                    ],
+                    'platnosc' => $platnoscArr,
+                    'wysylka' => [
+                        'firma' => $wysylka->dostawa_firma ?? '-',
+                        'status' => $wysylka->status ?? 'przygotowanie',
+                        'numer_sledzenia' => $wysylka->numer_sledzenia ?? '-',
+                        'data_nadania' => $wysylka->data_nadania ?? '-',
+                    ],
+                    'wartosci' => [
+                        'netto' => 0.0,
+                        'vat' => 0.0,
+                        'brutto' => round($brutto, 2),
+                    ],
+                    'pozycje' => $positions,
+                    'historia_statusow' => $history,
                 ];
             }
 
-            $historyRows = DB::table('statusy_zamowienia')
-                ->where('zamowienie_id', $orderId)
-                ->orderBy('data_zmiany', 'asc')
-                ->get();
-
-            $history = [];
-            foreach ($historyRows as $h) {
-                $history[] = ['status' => $h->status, 'data' => $h->data_zmiany];
-            }
-
-            $brutto = 0.0;
-            foreach ($positions as $p) {
-                $brutto += floatval($p['cena_brutto']) * intval($p['ilosc']);
-            }
-
-            $orders[] = [
-                'id' => $orderId,
-                'klient_id' => $r->klient_id,
-                'sprzedawca_id' => $r->sprzedawca_id,
-                'numer_zamowienia' => $r->numer_zamowienia,
-                'data_zamowienia' => $r->data_zamowienia,
-                'status' => $status,
-                'uwagi' => $r->uwagi,
-                'klient' => [
-                    'id' => $r->klient_id,
-                    'pelna_nazwa' => $klientName,
-                    'email' => $r->k_email ?? null,
-                    'telefon' => trim(($r->k_kod_kraju ?? '') . ' ' . ($r->k_telefon ?? '')) ?: null,
-                ],
-                'sprzedawca' => [
-                    'id' => $r->sprzedawca_id,
-                    'pelna_nazwa' => $sprzedawcaName,
-                    'email' => $r->s_email ?? null,
-                    'telefon' => trim(($r->s_kod_kraju ?? '') . ' ' . ($r->s_telefon ?? '')) ?: null,
-                ],
-                'platnosc' => $platnoscArr,
-                'wysylka' => [
-                    'firma' => $wysylka->dostawa_firma ?? '-',
-                    'status' => $wysylka->status ?? 'przygotowanie',
-                    'numer_sledzenia' => $wysylka->numer_sledzenia ?? '-',
-                    'data_nadania' => $wysylka->data_nadania ?? '-',
-                ],
-                'wartosci' => [
-                    'netto' => 0.0,
-                    'vat' => 0.0,
-                    'brutto' => round($brutto, 2),
-                ],
-                'pozycje' => $positions,
-                'historia_statusow' => $history,
-            ];
-        }
-
-        return $orders;
+            return $orders;
+        });
     }
 }

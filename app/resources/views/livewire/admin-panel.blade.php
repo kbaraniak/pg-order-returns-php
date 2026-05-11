@@ -210,8 +210,9 @@
                                 <h4 class="text-lg font-bold">Pozycje</h4>
                                 <div class="mt-2 space-y-2">
                                     @foreach ($selectedOrder['positions'] as $position)
+                                        @php $pos = is_array($position) ? $position : (array) $position; @endphp
                                         <div class="rounded-xl border border-slate-200 px-3 py-2 text-sm">
-                                            {{ $position->wariant ?? 'produkt' }} · {{ $position->ilosc }} szt. · {{ number_format((float) $position->cena_brutto, 2, ',', ' ') }} zł
+                                            {{ $pos['wariant'] ?? 'produkt' }} · {{ $pos['ilosc'] ?? 0 }} szt. · {{ number_format((float) ($pos['cena_brutto'] ?? 0), 2, ',', ' ') }} zł
                                         </div>
                                     @endforeach
                                 </div>
@@ -220,8 +221,9 @@
                                 <h4 class="text-lg font-bold">Historia statusów</h4>
                                 <div class="mt-2 space-y-2">
                                     @foreach ($selectedOrder['history'] as $status)
+                                        @php $st = is_array($status) ? $status : (array) $status; @endphp
                                         <div class="rounded-xl border border-slate-200 px-3 py-2 text-sm">
-                                            {{ $status->status }} · {{ $status->data_zmiany }}
+                                            {{ $st['status'] ?? '-' }} · {{ $st['data_zmiany'] ?? '' }}
                                         </div>
                                     @endforeach
                                 </div>
@@ -313,7 +315,11 @@
                         <p class="mt-2 text-3xl font-black text-emerald-950">{{ number_format($salesReport['revenue'], 2, ',', ' ') }} zł</p>
                         <div class="mt-4 space-y-1 text-sm text-emerald-900">
                             @foreach ($salesReport['vatBreakdown'] as $vat)
-                                <p>VAT {{ $vat->kategoria ?? '-' }}: {{ number_format((float) $vat->gross, 2, ',', ' ') }} zł</p>
+                                @php
+                                    $kategoria = is_array($vat) ? ($vat['kategoria'] ?? '-') : ($vat->kategoria ?? '-');
+                                    $gross = is_array($vat) ? ($vat['gross'] ?? 0) : ($vat->gross ?? 0);
+                                @endphp
+                                <p>VAT {{ $kategoria }}: {{ number_format((float) $gross, 2, ',', ' ') }} zł</p>
                             @endforeach
                         </div>
                     </div>
@@ -323,7 +329,11 @@
                         <p class="mt-2 text-3xl font-black text-rose-950">{{ number_format($refundReport['totalRefunds'], 2, ',', ' ') }} zł</p>
                         <div class="mt-4 space-y-1 text-sm text-rose-900">
                             @foreach ($refundReport['byReason'] as $reason)
-                                <p>{{ $reason->powod }}: {{ $reason->count }}</p>
+                                @php
+                                    $powod = is_array($reason) ? ($reason['powod'] ?? '-') : ($reason->powod ?? '-');
+                                    $count = is_array($reason) ? ($reason['count'] ?? 0) : ($reason->count ?? 0);
+                                @endphp
+                                <p>{{ $powod }}: {{ $count }}</p>
                             @endforeach
                         </div>
                     </div>

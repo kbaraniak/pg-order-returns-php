@@ -56,6 +56,9 @@
                     Brak zamówień dla sprzedawcy.
                 </div>
             @endforelse
+            <div class="mt-4">
+                {{ $ordersPaginator->links() }}
+            </div>
         </div>
     </aside>
 
@@ -99,7 +102,7 @@
                                     <div class="space-y-4">
                                         <div>
                                             <label class="block text-sm font-semibold text-slate-700 mb-2">Nowy status</label>
-                                            <select wire:model="selectedStatusForChange" class="w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none focus:border-slate-900 focus:bg-white">
+                                            <select wire:model.defer="selectedStatusForChange" class="w-full rounded-2xl border border-slate-300 bg-slate-50 px-4 py-3 text-sm text-slate-900 outline-none focus:border-slate-900 focus:bg-white">
                                                 <option value="">-- Wybierz status --</option>
                                                 @foreach ($statusOptions as $statusKey => $statusLabel)
                                                     @if ($statusKey !== 'all')

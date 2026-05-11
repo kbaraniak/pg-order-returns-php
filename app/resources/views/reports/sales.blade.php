@@ -15,9 +15,10 @@
         </thead>
         <tbody>
             @foreach($report['vatBreakdown'] as $vat)
+                @php $v = is_array($vat) ? $vat : (array) $vat; @endphp
                 <tr>
-                    <td>{{ $vat->kategoria ?? '-' }}</td>
-                    <td style="text-align:right">{{ number_format((float)$vat->gross, 2, ',', ' ') }} zł</td>
+                    <td>{{ $v['kategoria'] ?? '-' }}</td>
+                    <td style="text-align:right">{{ number_format((float) ($v['gross'] ?? 0), 2, ',', ' ') }} zł</td>
                 </tr>
             @endforeach
         </tbody>

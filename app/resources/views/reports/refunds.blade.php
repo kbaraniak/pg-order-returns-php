@@ -15,9 +15,10 @@
         </thead>
         <tbody>
             @foreach($report['byReason'] as $r)
+                @php $rr = is_array($r) ? $r : (array) $r; @endphp
                 <tr>
-                    <td>{{ $r->powod }}</td>
-                    <td style="text-align:right">{{ $r->count }}</td>
+                    <td>{{ $rr['powod'] ?? '-' }}</td>
+                    <td style="text-align:right">{{ $rr['count'] ?? 0 }}</td>
                 </tr>
             @endforeach
         </tbody>
