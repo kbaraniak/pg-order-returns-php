@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -9,7 +10,7 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('pozycje_zamowienia', function (Blueprint $table) {
-            $table->uuid('id')->primary()->default(DB::raw('gen_random_uuid()'));
+            $table->uuid('id')->primary();
             $table->uuid('zamowienie_id');
             $table->uuid('wariant_id');
             $table->integer('ilosc');
@@ -18,10 +19,6 @@ return new class extends Migration
             $table->uuid('vat_id');
             $table->decimal('cena_brutto', 12, 2);
 
-            $table->check('ilosc > 0');
-            $table->check('cena_jednostkowa >= 0');
-            $table->check('rabat >= 0');
-            $table->check('cena_brutto >= 0');
             $table->unique(['zamowienie_id', 'wariant_id']);
             $table->foreign('zamowienie_id')->references('id')->on('zamowienia')
                 ->onUpdate('cascade')->onDelete('cascade');
@@ -30,6 +27,10 @@ return new class extends Migration
             $table->foreign('vat_id')->references('id')->on('vat')
                 ->onUpdate('cascade')->onDelete('restrict');
         });
+        DB::statement("ALTER TABLE pozycje_zamowienia ADD CONSTRAINT pozycje_zamowienia_ilosc_check CHECK (ilosc > 0)");
+        DB::statement("ALTER TABLE pozycje_zamowienia ADD CONSTRAINT pozycje_zamowienia_cena_jednostkowa_check CHECK (cena_jednostkowa >= 0)");
+        DB::statement("ALTER TABLE pozycje_zamowienia ADD CONSTRAINT pozycje_zamowienia_rabat_check CHECK (rabat >= 0)");
+        DB::statement("ALTER TABLE pozycje_zamowienia ADD CONSTRAINT pozycje_zamowienia_cena_brutto_check CHECK (cena_brutto >= 0)");
     }
 
     public function down(): void
