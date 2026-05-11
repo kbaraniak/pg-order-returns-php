@@ -30,8 +30,9 @@ app/vendor/
 app/node_modules/
 
 # Other
-audit.md
-audit_bak.md
-bullets.md
-opis_tabel.md
-sprawozdanie.md
+/audit.md
+/audit_bak.md
+/bullets.md
+/opis_tabel.md
+/sprawozdanie.md
+
